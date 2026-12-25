@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyPractice: Python compiler and coding practice</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/material-darker.min.css">
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#172033;--dim:#5d6880;--line:#d5dbe7;--blue:#2f62c9;--gold:#f2c14e;--ok:#147a46;--no:#c0362c}
+:root.dark{--bg:#141a26;--card:#1e2635;--ink:#e6eaf3;--dim:#9aa5bb;--line:#323d52;--blue:#6f9bff;--ok:#4fd18b;--no:#ff7b72}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+header,.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header{padding:10px 16px;background:var(--card);border-bottom:3px solid var(--gold)}
+h1{font-size:19px;margin:0 auto 0 0}h2{font-size:18px;margin:6px 0}h3{font-size:14px;margin:12px 0 4px}
+button,select,input,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 11px}
+button{cursor:pointer}button.on,#run{background:var(--blue);border-color:var(--blue);color:#fff}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px;padding:12px}
+main.io{grid-template-columns:minmax(0,1fr)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}.two>div{min-width:0}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
+pre,textarea,.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px}
+pre{background:var(--bg);padding:9px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
+textarea,input.wide{width:100%}
+.CodeMirror{height:340px;border:1px solid var(--line);margin:8px 0;font-size:14px}
+.pass{color:var(--ok)}.fail{color:var(--no)}
+.case{border-left:4px solid;padding:2px 10px;margin:8px 0}.case.pass{border-color:var(--ok)}.case.fail{border-color:var(--no)}.case pre{color:var(--ink)}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header>
+<h1>🐍 PyPractice</h1>
+<button id="mFn">Function practice</button><button id="mIo">Input/output compiler</button><button id="mMy">My own practice</button>
+<button id="theme">Dark / light</button>
+</header>
+<main id="main">
+<section id="side">
+<div class="bar"><select id="cat" aria-label="Category"></select><select id="qs" aria-label="Question"></select></div>
+<div class="bar" style="margin-top:8px"><button id="prev">Previous</button><button id="next">Next</button><span id="progress"></span></div>
+<div id="desc"></div>
+<div class="bar"><button id="hintB">Hint</button><button id="casesB">Show test cases</button><button id="solB">Solution</button></div>
+<div id="extra"></div>
+</section>
+<section id="myside">
+<h2>My own practice</h2>
+<div class="bar"><select id="saved" aria-label="Saved programs"></select><button id="new">New</button><button id="del">Delete</button></div>
+<h3>Problem name</h3><input id="pname" class="wide">
+<h3>Problem statement</h3><textarea id="problem" rows="10" placeholder="Write your own question here"></textarea>
+<h3>Coding style</h3><select id="style"><option value="std">Standard Python (input and print)</option><option value="fn">Function-based Python</option></select>
+<p id="myMsg" role="status"></p>
+</section>
+<section>
+<div class="bar"><button id="run" disabled>Run code</button><button id="reset">Reset code</button><button id="clear">Clear output</button><button id="saveB">Save code</button><button id="wipe">Clear code</button><span id="status" role="status">Loading Python…</span></div>
+<textarea id="code" aria-label="Python code"></textarea>
+<div id="ioBox"><h3>Input (one line for each input() call)</h3><textarea id="stdin" rows="4"></textarea></div>
+<div id="custom">
+<h3>Add your own test case</h3>
+<input id="args" class="wide mono" aria-label="Arguments">
+<input id="exp" class="wide mono" aria-label="Expected result" placeholder="Expected result, e.g. True" style="margin:6px 0">
+<div class="bar"><button id="add">Add test</button><button id="drop">Remove my tests</button><span id="addMsg" class="fail"></span></div>
+</div>
+<div id="myTests">
+<h3>My test cases</h3>
+<input id="fname" class="wide mono" aria-label="Function name" placeholder="Function name (blank = first function)">
+<div class="two"><div><textarea id="tIn" rows="3" aria-label="Test input"></textarea></div><div><textarea id="tExp" rows="3" aria-label="Expected output"></textarea></div></div>
+<div class="bar"><button id="tAdd">Add test case</button></div>
+<div id="tList"></div>
+</div>
+<h3>Output</h3><div id="out" aria-live="polite"></div>
+</section>
+</main>
+
+<script type="text/python" id="harness">
+import sys, io, json, ast, copy, traceback
+
+class Out(io.StringIO):
+    def write(self, s):
+        if self.tell() + len(s) > 20000:
+            raise RuntimeError("Output limit reached. Is there an endless loop?")
+        return super().write(s)
+
+def err(e):
+    return "".join(traceback.format_exception(type(e), e, e.__traceback__.tb_next))
+
+def same(a, b):
+    if isinstance(a, tuple): a = list(a)
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(b, list):
+        return isinstance(a, list) and len(a) == len(b) and all(map(same, a, b))
+    return a == b
+
+def run(payload):
+    p = json.loads(payload)
+    old = sys.stdin, sys.stdout, sys.stderr
+    buf = Out()
+    sys.stdin, sys.stdout, sys.stderr = io.StringIO(p["stdin"]), buf, buf
+    res = {"error": "", "results": []}
+    ns = {"__name__": "__main__"}
+    try:
+        code = compile(p["code"], "your_code.py", "exec")
+        cases = p.get("cases")
+        if cases is None:
+            exec(code, ns)
+        for inp, exp in cases or []:
+            b = Out()
+            sys.stdin, sys.stdout, sys.stderr = io.StringIO(inp), b, b
+            r = {"args": inp, "expected": exp}
+            try:
+                exec(code, {"__name__": "__main__", "input": lambda *a: input()})
+            except SystemExit:
+                pass
+            except BaseException as e:
+                r["error"] = err(e)
+            r["actual"] = b.getvalue()
+            clean = lambda t: [x.rstrip() for x in t.rstrip().splitlines()]
+            if exp.strip():
+                r["ok"] = "error" not in r and clean(r["actual"]) == clean(exp)
+            res["results"].append(r)
+        if p["fn"]:
+            f = ns.get(p["fn"])
+            if f is None and "Solution" in ns:
+                f = getattr(ns["Solution"](), p["fn"], None)
+            if p["fn"] == "*":
+                f = next((v for v in ns.values() if getattr(getattr(v, "__code__", None), "co_filename", "") == "your_code.py"), None)
+            if not callable(f):
+                raise NameError("Define a function named " + p["fn"])
+            for args, exp in p["tests"]:
+                start = buf.tell()
+                r = {"args": args, "expected": exp}
+                try:
+                    want = ast.literal_eval(exp) if exp.strip() else None
+                    got = f(*copy.deepcopy(ast.literal_eval("[" + args + "]")))
+                    r["actual"] = repr(got)[:2000]
+                    if exp.strip():
+                        r["ok"] = bool(same(got, want))
+                except BaseException as e:
+                    r["ok"] = False
+                    r["error"] = err(e)
+                r["printed"] = buf.getvalue()[start:]
+                res["results"].append(r)
+    except BaseException as e:
+        res["error"] = err(e)
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = old
+    res["output"] = buf.getvalue()
+    return json.dumps(res)
+</script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script>
+// [category, function, parameters, title, description, constraints, hint, solution body, tests]
+// tests: "arguments => expected", separated by |. The first 2 are visible, the rest hidden.
+const Q=[
+["Strings","isPalindrome","s","Palindrome check","Return True if s reads the same backwards.","0 ≤ len(s) ≤ 1000. Case matters.","How can a slice walk a string backwards?","return s == s[::-1]",`"racecar" => True|"python" => False|"" => True|"Aa" => False`],
+["Strings","countVowels","s","Count vowels","Return how many vowels (a, e, i, o, u, any case) s contains.","0 ≤ len(s) ≤ 1000","Loop over s.lower() and test membership with in.","return sum(c in 'aeiou' for c in s.lower())",`"hello" => 2|"SKY" => 0|"AEIOU" => 5|"" => 0`],
+["Arrays and lists","findMax","nums","Largest number","Return the largest number without using max().","1 ≤ len(nums) ≤ 1000","Remember the best value seen so far. Start with the first item.","best = nums[0]\nfor n in nums:\n    if n > best:\n        best = n\nreturn best",`[3, 9, 2] => 9|[-5, -2, -8] => -2|[7] => 7`],
+["Arrays and lists","removeDuplicates","nums","Remove duplicates","Return a list without repeats, keeping the original order.","0 ≤ len(nums) ≤ 1000","Keep a result list and check before you append.","result = []\nfor n in nums:\n    if n not in result:\n        result.append(n)\nreturn result",`[1, 2, 2, 3, 1] => [1, 2, 3]|[4, 4, 4] => [4]|[] => []|[3, 1, 3] => [3, 1]`],
+["Numbers","isPrime","n","Prime number","Return True if n is prime.","0 ≤ n ≤ 1,000,000","You only need to try divisors up to the square root of n.","if n < 2:\n    return False\nfor d in range(2, int(n ** 0.5) + 1):\n    if n % d == 0:\n        return False\nreturn True",`7 => True|10 => False|1 => False|2 => True|49 => False`],
+["Numbers","sumDigits","n","Sum of digits","Return the sum of the digits of n.","0 ≤ n ≤ 10**12","n % 10 gives the last digit; n // 10 removes it.","total = 0\nwhile n:\n    total += n % 10\n    n //= 10\nreturn total",`123 => 6|9005 => 14|0 => 0|999999 => 54`],
+["Loops","factorial","n","Factorial","Return n! (the product 1 × 2 × … × n).","0 ≤ n ≤ 20","Start at 1 and multiply inside a loop.","result = 1\nfor i in range(2, n + 1):\n    result *= i\nreturn result",`5 => 120|3 => 6|0 => 1|10 => 3628800`],
+["Loops","fizzBuzz","n","FizzBuzz","Return a list for 1 to n as strings, using \"Fizz\" for multiples of 3, \"Buzz\" for 5 and \"FizzBuzz\" for both.","1 ≤ n ≤ 1000","Check the case for both 3 and 5 first.","result = []\nfor i in range(1, n + 1):\n    word = 'Fizz' * (i % 3 == 0) + 'Buzz' * (i % 5 == 0)\n    result.append(word or str(i))\nreturn result",`3 => ["1","2","Fizz"]|5 => ["1","2","Fizz","4","Buzz"]|1 => ["1"]|15 => ["1","2","Fizz","4","Buzz","Fizz","7","8","Fizz","Buzz","11","Fizz","13","14","FizzBuzz"]`],
+["Functions","initials","name","Initials","Return the uppercase first letter of each word.","Words are separated by spaces. 0 ≤ len(name) ≤ 200","split() turns a sentence into words.","return ''.join(w[0].upper() for w in name.split())",`"ada lovelace" => "AL"|"Guido van Rossum" => "GVR"|"" => ""|"  x  " => "X"`],
+["Functions","clamp","x, low, high","Clamp a value","Return x limited to the range low to high.","low ≤ high","Compare x with each boundary.","return max(low, min(x, high))",`15, 0, 10 => 10|-3, 0, 10 => 0|5, 0, 10 => 5|2, 2, 2 => 2`],
+["Searching and sorting","binarySearch","nums, target","Binary search","Return the index of target in a sorted list, or -1.","Values are unique. 0 ≤ len(nums) ≤ 10000","Compare with the middle item and discard half each time.","lo, hi = 0, len(nums) - 1\nwhile lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n        return mid\n    if nums[mid] < target:\n        lo = mid + 1\n    else:\n        hi = mid - 1\nreturn -1",`[1, 3, 5, 7], 5 => 2|[1, 3, 5], 4 => -1|[], 1 => -1|[2, 4], 2 => 0|[2, 4], 4 => 1`],
+["Searching and sorting","bubbleSort","nums","Bubble sort","Return the numbers in ascending order without sort() or sorted().","0 ≤ len(nums) ≤ 500","Swap neighbours that are in the wrong order, pass after pass.","for end in range(len(nums) - 1, 0, -1):\n    for i in range(end):\n        if nums[i] > nums[i + 1]:\n            nums[i], nums[i + 1] = nums[i + 1], nums[i]\nreturn nums",`[5, 2, 9, 1] => [1, 2, 5, 9]|[3, 3, 1] => [1, 3, 3]|[] => []|[0, -1] => [-1, 0]`],
+["Basic DSA","isValid","s","Valid parentheses","Return True if every bracket is closed in the correct order.","s contains only ()[]{}","A stack remembers which bracket must close next.","stack = []\npairs = {')': '(', ']': '[', '}': '{'}\nfor c in s:\n    if c not in pairs:\n        stack.append(c)\n    elif not stack or stack.pop() != pairs[c]:\n        return False\nreturn not stack",`"()[]{}" => True|"(]" => False|"([{}])" => True|"(" => False|"]" => False`],
+["Basic DSA","fibonacci","n","Fibonacci number","Return the nth Fibonacci number, where F(0)=0 and F(1)=1.","0 ≤ n ≤ 80","Keep only the last two numbers.","a, b = 0, 1\nfor _ in range(n):\n    a, b = b, a + b\nreturn a",`6 => 8|1 => 1|0 => 0|50 => 12586269025`],
+["LeetCode easy","twoSum","nums, target","Two sum","Return the indices (smaller first) of the two numbers that add to target.","Exactly one answer exists. 2 ≤ len(nums) ≤ 10000","A dictionary can remember numbers you have already seen.","seen = {}\nfor i, n in enumerate(nums):\n    if target - n in seen:\n        return [seen[target - n], i]\n    seen[n] = i",`[2, 7, 11, 15], 9 => [0, 1]|[3, 2, 4], 6 => [1, 2]|[3, 3], 6 => [0, 1]|[-1, 5, 1], 0 => [0, 2]`],
+["LeetCode easy","maxProfit","prices","Best time to buy and sell","Return the best profit from one buy followed by one later sale, or 0.","1 ≤ len(prices) ≤ 10000","Track the cheapest price so far.","low, best = prices[0], 0\nfor p in prices:\n    low = min(low, p)\n    best = max(best, p - low)\nreturn best",`[7, 1, 5, 3, 6, 4] => 5|[7, 6, 4] => 0|[1] => 0|[2, 4, 1] => 2`],
+["LeetCode easy","containsDuplicate","nums","Contains duplicate","Return True if any value appears at least twice.","1 ≤ len(nums) ≤ 10000","What happens to the length when you make a set?","return len(set(nums)) != len(nums)",`[1, 2, 3, 1] => True|[1, 2, 3] => False|[5] => False|[0, 0] => True`]
+];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let S={q:0,mode:"fn",code:{},tests:{},done:{},stdin:"5",io:"n = int(input())\nprint(n * 2)",dark:false,my:null,saved:{}};
+try{Object.assign(S,JSON.parse(localStorage.getItem("pypractice")||"{}"))}catch(e){}
+const save=()=>{try{localStorage.setItem("pypractice",JSON.stringify(S));return true}catch(e){return false}};
+const blank=()=>({name:"",problem:"",style:"std",code:"",stdin:"",fn:"",tests:[]});
+const copy=o=>JSON.parse(JSON.stringify(o));
+S.my??=blank();
+const q=()=>Q[S.q], starter=()=>`def ${q()[1]}(${q()[2]}):\n    # Write your code here\n    pass\n`;
+const tests=()=>q()[8].split("|").map(t=>t.split(" => "));
+
+let cm;
+if(window.CodeMirror){cm=CodeMirror.fromTextArea($("code"),{mode:"python",lineNumbers:true,indentUnit:4,extraKeys:{Tab:c=>c.somethingSelected()?c.indentSelection("add"):c.replaceSelection("    "),"Ctrl-Enter":()=>run(),"Cmd-Enter":()=>run()}})}
+else{const t=$("code");t.rows=18;cm={getValue:()=>t.value,setValue:v=>t.value=v,on:(n,f)=>t.addEventListener("input",f),setOption(){},refresh(){},clearHistory(){}}}
+let loading=false;
+cm.on("change",()=>{if(loading)return;if(S.mode=="my")S.my.code=cm.getValue();else if(S.mode=="io")S.io=cm.getValue();else S.code[q()[1]]=cm.getValue();save()});
+
+function theme(){document.documentElement.classList.toggle("dark",S.dark);cm.setOption("theme",S.dark?"material-darker":"default")}
+function progress(){
+  $("progress").textContent=`${Object.keys(S.done).length} of ${Q.length} solved`;
+  $("qs").innerHTML=Q.map((x,i)=>[x,i]).filter(([x])=>x[0]==q()[0]).map(([x,i])=>`<option value="${i}">${S.done[x[1]]?"✓ ":""}${x[3]}</option>`).join("");
+  $("qs").value=S.q;
+}
+function show(){
+  const io=S.mode=="io",my=S.mode=="my",x=q(),[a,e]=tests()[0];
+  $("main").classList.toggle("io",io);$("side").hidden=io||my;$("custom").hidden=io||my;$("ioBox").hidden=!(io||(my&&S.my.style=="std"));
+  for(const id of ["myside","myTests","saveB","wipe"])$(id).hidden=!my;
+  $("mMy").classList.toggle("on",my);
+  $("mIo").classList.toggle("on",io);$("mFn").classList.toggle("on",S.mode=="fn");
+  $("cat").value=x[0];progress();
+  $("desc").innerHTML=`<h2>${x[3]}</h2><p>${esc(x[4])}</p><h3>Function</h3><pre>${x[1]}(${x[2]})</pre><h3>Example</h3><pre>Input: ${esc(a)}\nOutput: ${esc(e)}</pre><h3>Constraints</h3><p>${esc(x[5])}</p>`;
+  $("extra").innerHTML="";$("out").innerHTML="";$("addMsg").textContent="";
+  $("args").placeholder=`Arguments for (${x[2]}), e.g. ${a}`;$("args").value=$("exp").value="";
+  loading=true;cm.setValue(my?S.my.code:io?S.io:S.code[x[1]]??starter());cm.clearHistory();loading=false;
+  $("stdin").value=my?S.my.stdin:S.stdin;if(my)showMy();cm.refresh();save();
+}
+const go=i=>{S.q=(i+Q.length)%Q.length;show()};
+
+let worker,ready=false,busy=false,timer;
+function boot(){
+  ready=false;$("run").disabled=true;$("status").textContent="Loading Python…";
+  const src=`let run;
+  (async()=>{try{
+    importScripts("https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js");
+    const py=await loadPyodide();
+    py.runPython(${JSON.stringify($("harness").textContent)});
+    run=py.globals.get("run");
+    for(const k of ["fetch","XMLHttpRequest","WebSocket","EventSource","indexedDB","caches","importScripts"])
+      Object.defineProperty(self,k,{value:undefined});
+    postMessage({ready:true});
+  }catch(e){postMessage({fail:String(e)})}})();
+  onmessage=m=>{try{postMessage({res:run(m.data)})}catch(e){postMessage({res:JSON.stringify({error:String(e),output:"",results:[]})})}};`;
+  worker=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));
+  worker.onmessage=({data:d})=>{
+    if(d.ready){ready=true;$("run").disabled=false;$("status").textContent="Python ready"}
+    else if(d.fail){$("status").textContent="Python could not load. Check your internet connection and reload.";$("out").innerHTML=`<pre class="fail">${esc(d.fail)}</pre>`}
+    else{clearTimeout(timer);busy=false;$("run").disabled=false;$("status").textContent="Finished";render(JSON.parse(d.res))}
+  };
+}
+let job;
+function run(){
+  if(!ready||busy)return;
+  busy=true;$("run").disabled=true;$("status").textContent="Running…";$("out").innerHTML="";
+  if(S.mode=="my"){
+    const m=S.my,isFn=m.style=="fn",has=m.tests.length>0,list=m.tests.map(t=>[t.i,t.e]);
+    job={my:true,isFn};
+    send({code:cm.getValue(),stdin:m.stdin,fn:isFn&&has?m.fn.trim()||"*":null,tests:isFn?list:[],cases:!isFn&&has?list:null});
+    return;
+  }
+  const fn=S.mode=="fn"?q()[1]:null, own=fn?S.tests[fn]||[]:[];
+  job={fn,shown:2,builtIn:fn?tests().length:0};
+  send({code:cm.getValue(),fn,stdin:S.mode=="io"?$("stdin").value:"",tests:fn?[...tests(),...own]:[]});
+}
+function send(data){
+  worker.postMessage(JSON.stringify(data));
+  timer=setTimeout(()=>{worker.terminate();busy=false;$("out").innerHTML='<pre class="fail">Time limit exceeded (5 seconds). Check for an endless loop.</pre>';boot()},5000);
+}
+function render(r){
+  if(job.my)return renderMy(r);
+  let h=r.error?`<pre class="fail">${esc(r.error)}</pre>`:"";
+  if(!job.fn) h=`<pre>${esc(r.output)||(r.error?"":"(no output)")}</pre>`+h;
+  else if(r.results.length){
+    const n=r.results.filter(t=>t.ok).length;
+    h+=`<h3>${n} passed, ${r.results.length-n} failed</h3>`;
+    r.results.forEach((t,i)=>{
+      const hidden=i>=job.shown&&i<job.builtIn, c=t.ok?"pass":"fail";
+      h+=`<div class="case ${c}"><b class="${c}">${t.ok?"PASS":"FAIL"}</b> ${hidden?"Hidden test":i<job.builtIn?"Test":"Your test"} ${i+1}`;
+      if(!hidden) h+=`<pre>Input:    ${esc(t.args)}\nExpected: ${esc(t.expected)}\nReturned: ${esc(t.actual??"(error)")}${t.printed?"\nPrinted:  "+esc(t.printed):""}</pre>`;
+      if(t.error) h+=`<pre class="fail">${esc(t.error)}</pre>`;
+      h+="</div>";
+    });
+    if(r.results.slice(0,job.builtIn).every(t=>t.ok)){S.done[job.fn]=1;save();progress()}
+  }
+  $("out").innerHTML=h;
+}
+const box=(label,v)=>`<div><b>${label}</b><pre>${esc(v)||"(empty)"}</pre></div>`;
+function renderMy(r){
+  let h=r.error?`<pre class="fail">${esc(r.error)}</pre>`:"";
+  const judged=r.results.filter(t=>t.ok!==undefined),bad=judged.filter(t=>!t.ok).length;
+  if(judged.length)h+=`<h3 class="${bad?"fail":"pass"}">${bad?"FAIL":"PASS"}: ${judged.length-bad} of ${judged.length} tests passed</h3>`;
+  r.results.forEach((t,i)=>{
+    const c=t.ok===undefined?"":t.ok?"pass":"fail";
+    h+=`<div class="case ${c}"><b>Test ${i+1} ${c.toUpperCase()}</b>${box("Input",t.args)}<div class="two">${box("Expected output",t.expected)}${box("Actual output",t.actual??"(error)")}</div>${t.printed?box("Printed",t.printed):""}${t.error?`<pre class="fail">${esc(t.error)}</pre>`:""}</div>`;
+  });
+  if(!r.results.length)h=box("Actual output",r.output)+h;
+  $("out").innerHTML=h;
+}
+function showMy(){
+  const m=S.my,isFn=m.style=="fn";
+  $("saved").innerHTML='<option value="">Saved programs…</option>'+Object.keys(S.saved).sort().map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  $("saved").value=Object.hasOwn(S.saved,m.name)?m.name:"";
+  $("pname").value=m.name;$("problem").value=m.problem;$("style").value=m.style;$("fname").value=m.fn;
+  $("fname").hidden=!isFn;
+  $("tIn").placeholder=isFn?'Arguments, e.g. [1, 2], "a"':"Input, one value per line";
+  $("tExp").placeholder=isFn?"Expected return value, e.g. True":"Expected printed output";
+  $("tList").innerHTML=m.tests.map((t,i)=>`<div class="case"><div class="two">${box("Input",t.i)}${box("Expected",t.e)}</div><button data-i="${i}">Remove test ${i+1}</button></div>`).join("")||"<p>No test cases yet. Run code still shows your output.</p>";
+}
+const say=t=>$("myMsg").textContent=t;
+let armed="";
+const twice=(key,msg)=>{if(armed==key){armed="";return true}armed=key;say(msg);return false};
+const unsaved=()=>JSON.stringify(S.my)!=JSON.stringify(S.saved[S.my.name]??blank());
+const open=m=>{S.my=copy(m);armed="";say("");show()};
+$("mMy").onclick=()=>{S.mode="my";show()};
+$("pname").oninput=e=>{S.my.name=e.target.value;save()};
+$("problem").oninput=e=>{S.my.problem=e.target.value;save()};
+$("fname").oninput=e=>{S.my.fn=e.target.value;save()};
+$("style").onchange=e=>{S.my.style=e.target.value;S.my.tests=[];show();say("Test cases cleared for the new style.")};
+$("saveB").onclick=()=>{
+  const n=S.my.name.trim();
+  if(!n){say("Enter a problem name, then save.");$("pname").focus();return}
+  if(Object.hasOwn(S.saved,n)&&$("saved").value!=n&&!twice("save"+n,"That name exists. Click Save code again to replace it."))return;
+  S.my.name=n;S.saved[n]=copy(S.my);
+  say(save()?"Saved "+n:"Your browser blocked storage, so this was not saved to disk.");showMy();
+};
+$("saved").onchange=e=>{
+  const n=e.target.value;if(!n)return;
+  if(unsaved()&&!twice("open"+n,"You have unsaved changes. Select it again to discard them.")){e.target.value="";return}
+  open(S.saved[n]);
+};
+$("new").onclick=()=>{if(!unsaved()||twice("new","You have unsaved changes. Click New again to discard them."))open(blank())};
+$("del").onclick=()=>{
+  const n=$("saved").value;
+  if(n&&twice("del"+n,"Click Delete again to remove "+n+".")){delete S.saved[n];open(blank())}
+};
+$("wipe").onclick=()=>cm.setValue("");
+$("tAdd").onclick=()=>{
+  const i=$("tIn").value,e=$("tExp").value;
+  if(!i.trim()&&!e.trim())return;
+  S.my.tests.push({i,e});$("tIn").value=$("tExp").value="";save();showMy();
+};
+$("tList").onclick=e=>{const i=e.target.dataset.i;if(i!==undefined){S.my.tests.splice(+i,1);save();showMy()}};
+$("cat").innerHTML=[...new Set(Q.map(x=>x[0]))].map(c=>`<option>${c}</option>`).join("");
+$("cat").onchange=e=>go(Q.findIndex(x=>x[0]==e.target.value));
+$("qs").onchange=e=>go(+e.target.value);
+$("prev").onclick=()=>go(S.q-1);$("next").onclick=()=>go(S.q+1);
+$("mFn").onclick=()=>{S.mode="fn";show()};$("mIo").onclick=()=>{S.mode="io";show()};
+$("theme").onclick=()=>{S.dark=!S.dark;theme();save()};
+$("run").onclick=run;
+$("clear").onclick=()=>$("out").innerHTML="";
+$("reset").onclick=()=>S.mode=="my"?cm.setValue(S.saved[S.my.name]?.code??""):cm.setValue(S.mode=="io"?"n = int(input())\nprint(n * 2)\n":starter());
+$("stdin").oninput=e=>{if(S.mode=="my")S.my.stdin=e.target.value;else S.stdin=e.target.value;save()};
+$("hintB").onclick=()=>$("extra").innerHTML=`<p><b>Hint:</b> ${esc(q()[6])}</p>`;
+$("solB").onclick=()=>$("extra").innerHTML=`<h3>One solution</h3><pre>def ${q()[1]}(${q()[2]}):\n    ${esc(q()[7].replace(/\n/g,"\n    "))}</pre>`;
+$("casesB").onclick=()=>$("extra").innerHTML="<h3>Visible test cases</h3>"+[...tests().slice(0,2),...(S.tests[q()[1]]||[])].map(([a,e])=>`<pre>${esc(a)} → ${esc(e)}</pre>`).join("")+`<p>${tests().length-2} more tests are hidden.</p>`;
+$("add").onclick=()=>{
+  const a=$("args").value.trim(),e=$("exp").value.trim();
+  if(!a||!e){$("addMsg").textContent="Fill in both arguments and expected result.";return}
+  (S.tests[q()[1]]??=[]).push([a,e]);save();$("args").value=$("exp").value="";$("addMsg").textContent="";$("casesB").onclick();
+};
+$("drop").onclick=()=>{delete S.tests[q()[1]];save();$("extra").innerHTML=""};
+theme();show();boot();
+</script>
+</body>
+</html>
